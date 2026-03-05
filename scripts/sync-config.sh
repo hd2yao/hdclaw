@@ -266,8 +266,8 @@ ruby -rjson -e '
 
   search = {
     "enabled" => enabled,
-    "provider" => (enabled ? provider : nil),
-    "apiKey" => (enabled && !api_key.to_s.empty? ? api_key : nil)
+    "provider" => provider.to_s,
+    "apiKey" => (enabled && !api_key.to_s.empty? ? api_key : "")
   }
 
   out = {

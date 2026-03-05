@@ -22,6 +22,11 @@ echo "$dry_out" | jq -e '.attempts[0].route == "openai-native" and .attempts[1].
   exit 1
 }
 
+echo "$dry_out" | jq -e '.aiNewsMode == true and (.queryPlan | length) >= 3' >/dev/null || {
+  echo "[test-search-router] expected ai-news query plan expansion in dry-run" >&2
+  exit 1
+}
+
 if [[ "${SKIP_NETWORK_TESTS:-false}" == "true" ]]; then
   echo "[test-search-router] skipped live probe (SKIP_NETWORK_TESTS=true)"
   exit 0

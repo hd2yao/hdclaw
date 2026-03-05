@@ -250,7 +250,7 @@ jq -er '.skills.entries["tavily-search"].env.TAVILY_API_KEY == "test-tavily-key"
   exit 1
 }
 
-echo "[test-config] case6: switching to disabled web_search should clear provider/apiKey"
+echo "[test-config] case6: switching to disabled web_search should keep provider string and clear apiKey"
 OPENCLAW_ENV_FILE="$ENV_OK" OPENCLAW_CONFIG_TARGET="$TARGET" OPENCLAW_BACKUP_DIR="$BACKUP_DIR" \
   bash "$ROOT_DIR/scripts/sync-config.sh" >/dev/null
 
@@ -259,13 +259,13 @@ jq -er '.tools.web.search.enabled == false' "$TARGET" >/dev/null || {
   exit 1
 }
 
-jq -er '.tools.web.search.provider == null' "$TARGET" >/dev/null || {
-  echo "[test-config] expected web_search provider to be cleared when disabled" >&2
+jq -er '.tools.web.search.provider == "brave"' "$TARGET" >/dev/null || {
+  echo "[test-config] expected web_search provider to remain brave for schema compatibility when disabled" >&2
   exit 1
 }
 
-jq -er '.tools.web.search.apiKey == null' "$TARGET" >/dev/null || {
-  echo "[test-config] expected web_search apiKey to be cleared when disabled" >&2
+jq -er '.tools.web.search.apiKey == ""' "$TARGET" >/dev/null || {
+  echo "[test-config] expected web_search apiKey to be empty string when disabled" >&2
   exit 1
 }
 

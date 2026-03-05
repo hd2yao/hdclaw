@@ -215,6 +215,212 @@ function collectOpenAiCitations(data, max) {
   return out;
 }
 
+const PREFERRED_DOMAIN_SUFFIXES = [
+  'openai.com',
+  'anthropic.com',
+  'blog.google',
+  'deepmind.google',
+  'ai.meta.com',
+  'blogs.microsoft.com',
+  'nvidianews.nvidia.com',
+  'techcrunch.com',
+  'theverge.com',
+  'venturebeat.com',
+  'reuters.com',
+  'bloomberg.com',
+  'ft.com',
+  'huggingface.co',
+  'arxiv.org'
+];
+
+const GENERIC_HOME_TITLE_PATTERNS = [
+  /breaking news/i,
+  /latest news/i,
+  /top stories/i,
+  /headlines/i,
+  /news homepage/i,
+  /news and videos/i
+];
+
+const AI_RELEVANCE_PATTERN = /\b(ai|artificial intelligence|llm|gpt|openai|anthropic|deepmind|gemini|llama|grok|copilot|nvidia|machine learning|ml)\b/i;
+
+function toHostname(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+function isPreferredDomain(hostname) {
+  if (!hostname) return false;
+  return PREFERRED_DOMAIN_SUFFIXES.some((suffix) => hostname === suffix || hostname.endsWith(`.${suffix}`));
+}
+
+function isAiRelevant(item) {
+  const text = `${String(item?.title ?? '')} ${String(item?.snippet ?? '')}`.trim();
+  return AI_RELEVANCE_PATTERN.test(text);
+}
+
+function isLikelyGenericHomepage(item) {
+  const title = String(item?.title ?? '').trim();
+  const url = String(item?.url ?? '').trim();
+  if (!url) return true;
+
+  try {
+    const parsed = new URL(url);
+    const pathname = (parsed.pathname || '/').replace(/\/+/g, '/');
+    const rootLike = pathname === '/' || /^\/(news|home|index(\.html?)?|topics?)\/?$/i.test(pathname);
+    const genericTitle = GENERIC_HOME_TITLE_PATTERNS.some((re) => re.test(title));
+    return rootLike && genericTitle;
+  } catch {
+    return true;
+  }
+}
+
+function scoreResult(item) {
+  const hostname = toHostname(item?.url ?? '');
+  let score = 0;
+  if (!isLikelyGenericHomepage(item)) score += 4;
+  if (isPreferredDomain(hostname)) score += 3;
+  if (isAiRelevant(item)) score += 2;
+  if (item?.publishedAt) score += 1;
+  if (String(item?.snippet ?? '').trim().length >= 40) score += 1;
+  return score;
+}
+
+function prioritizeAiRelevant(results) {
+  const relevant = [];
+  const other = [];
+  for (const item of results) {
+    if (isAiRelevant(item)) relevant.push(item);
+    else other.push(item);
+  }
+  return [...relevant, ...other];
+}
+
+function mergeAndRankResults(existing, incoming, limit) {
+  const map = new Map();
+
+  const upsert = (item) => {
+    const url = normalizeUrl(item?.url ?? '');
+    if (!url) return;
+    const normalized = {
+      title: String(item?.title ?? url).trim() || url,
+      url,
+      snippet: String(item?.snippet ?? '').trim(),
+      publishedAt: item?.publishedAt ? String(item.publishedAt) : null
+    };
+    const prev = map.get(url);
+    if (!prev || scoreResult(normalized) > scoreResult(prev)) {
+      map.set(url, normalized);
+    }
+  };
+
+  for (const item of existing) upsert(item);
+  for (const item of incoming) upsert(item);
+
+  const ranked = Array.from(map.values());
+  ranked.sort((a, b) => {
+    const scoreDelta = scoreResult(b) - scoreResult(a);
+    if (scoreDelta !== 0) return scoreDelta;
+    const aPublished = a.publishedAt ? Date.parse(a.publishedAt) || 0 : 0;
+    const bPublished = b.publishedAt ? Date.parse(b.publishedAt) || 0 : 0;
+    return bPublished - aPublished;
+  });
+
+  return ranked.slice(0, Math.max(1, limit));
+}
+
+function applyDomainDiversity(results, limit, maxPerDomain) {
+  const kept = [];
+  const overflow = [];
+  const domainCount = new Map();
+
+  for (const item of results) {
+    const domain = toHostname(item?.url ?? '') || '__unknown__';
+    const used = domainCount.get(domain) || 0;
+    if (used < maxPerDomain) {
+      kept.push(item);
+      domainCount.set(domain, used + 1);
+    } else {
+      overflow.push(item);
+    }
+  }
+
+  if (kept.length < limit) {
+    for (const item of overflow) {
+      kept.push(item);
+      if (kept.length >= limit) break;
+    }
+  }
+
+  return kept.slice(0, Math.max(1, limit));
+}
+
+function evaluateQuality(results) {
+  const domains = new Set();
+  let genericCount = 0;
+  let preferredCount = 0;
+  let aiRelevantCount = 0;
+  for (const item of results) {
+    const hostname = toHostname(item?.url ?? '');
+    if (hostname) domains.add(hostname);
+    if (isLikelyGenericHomepage(item)) genericCount += 1;
+    if (isPreferredDomain(hostname)) preferredCount += 1;
+    if (isAiRelevant(item)) aiRelevantCount += 1;
+  }
+
+  const count = results.length;
+  return {
+    count,
+    uniqueDomains: domains.size,
+    preferredCount,
+    aiRelevantCount,
+    genericCount,
+    nonGenericCount: Math.max(0, count - genericCount)
+  };
+}
+
+function looksLikeAiNewsQuery(query) {
+  const q = String(query || '').toLowerCase();
+  const hasAi = /\b(ai|llm|gpt|openai|anthropic|deepmind|gemini|meta|microsoft|nvidia)\b/.test(q);
+  const hasNewsIntent = /\b(news|latest|today|recent|hotspot|report|brief)\b/.test(q) || /最新|日报|战报|热点/.test(q);
+  return hasAi && hasNewsIntent;
+}
+
+function buildQueryPlan(query) {
+  const base = String(query ?? '').trim();
+  if (!base) return [];
+  if (!looksLikeAiNewsQuery(base)) return [base];
+
+  const refined = [
+    `${base} site:openai.com OR site:anthropic.com OR site:blog.google OR site:deepmind.google OR site:ai.meta.com OR site:blogs.microsoft.com OR site:nvidianews.nvidia.com`,
+    `${base} site:techcrunch.com OR site:theverge.com OR site:venturebeat.com OR site:reuters.com OR site:bloomberg.com`,
+    `${base} site:huggingface.co/blog OR site:arxiv.org OR site:ft.com/technology`,
+    `latest AI announcement site:openai.com`,
+    `latest AI announcement site:anthropic.com`,
+    `latest AI announcement site:blog.google`,
+    `latest AI announcement site:deepmind.google`,
+    `latest AI announcement site:ai.meta.com`,
+    `latest AI announcement site:nvidianews.nvidia.com`
+  ];
+
+  return Array.from(new Set([base, ...refined]));
+}
+
+function needsAiNewsRefinement(results, max) {
+  const quality = evaluateQuality(results);
+  const requiredCount = Math.max(6, Math.min(max, 10));
+  if (quality.count < requiredCount) return true;
+  if (quality.preferredCount < 3) return true;
+  if (quality.uniqueDomains < 5) return true;
+  if (quality.nonGenericCount < Math.ceil(requiredCount * 0.7)) return true;
+  if (quality.aiRelevantCount < Math.ceil(requiredCount * 0.7)) return true;
+  return false;
+}
+
 async function searchWithOpenAiNative({ query, max, modelId, apiKey, timeoutMs }) {
   const payload = {
     model: modelId,
@@ -381,12 +587,76 @@ async function searchWithBrave({ query, max, timeoutMs }) {
   return normalized;
 }
 
-function attemptSummary(route, status, detail = '') {
-  return {
-    route,
-    status,
-    detail
-  };
+function attemptSummary(route, status, detail = '', query = '') {
+  const out = { route, status, detail };
+  if (query) out.query = query;
+  return out;
+}
+
+function isQuotaError(message) {
+  const text = String(message || '').toLowerCase();
+  return text.includes('quota') || text.includes('insufficient_quota') || text.includes('billing');
+}
+
+async function runRouteChain({ query, args, primaryModel, native, tavilyKey, braveKey, attempts }) {
+  let disableNative = false;
+
+  if (native.eligible) {
+    try {
+      const results = await searchWithOpenAiNative({
+        query,
+        max: args.max,
+        modelId: native.modelId,
+        apiKey: native.apiKey,
+        timeoutMs: args.timeoutMs
+      });
+
+      attempts.push(attemptSummary('openai-native', 'success', `results=${results.length}`, query));
+      return { route: 'openai-native', results, disableNative };
+    } catch (err) {
+      const detail = err?.message ?? String(err);
+      attempts.push(attemptSummary('openai-native', 'error', detail, query));
+      if (isQuotaError(detail)) {
+        disableNative = true;
+      }
+    }
+  } else {
+    attempts.push(attemptSummary('openai-native', 'skip', native.reason, query));
+  }
+
+  if (tavilyKey) {
+    try {
+      const results = await searchWithTavily({ query, max: args.max, timeoutMs: args.timeoutMs });
+      attempts.push(attemptSummary('tavily', 'success', `results=${results.length}`, query));
+      return { route: 'tavily', results, disableNative };
+    } catch (err) {
+      attempts.push(attemptSummary('tavily', 'error', err?.message ?? String(err), query));
+    }
+  } else {
+    attempts.push(attemptSummary('tavily', 'skip', 'tavily_api_key_missing', query));
+  }
+
+  try {
+    const results = await searchWithKeyless({ query, max: args.max, market: args.market, timeoutMs: args.timeoutMs });
+    attempts.push(attemptSummary('keyless', 'success', `results=${results.length}`, query));
+    return { route: 'keyless', results, disableNative };
+  } catch (err) {
+    attempts.push(attemptSummary('keyless', 'error', err?.message ?? String(err), query));
+  }
+
+  if (braveKey) {
+    try {
+      const results = await searchWithBrave({ query, max: args.max, timeoutMs: args.timeoutMs });
+      attempts.push(attemptSummary('brave', 'success', `results=${results.length}`, query));
+      return { route: 'brave', results, disableNative };
+    } catch (err) {
+      attempts.push(attemptSummary('brave', 'error', err?.message ?? String(err), query));
+    }
+  } else {
+    attempts.push(attemptSummary('brave', 'skip', 'brave_api_key_missing', query));
+  }
+
+  return { route: 'none', results: [], disableNative };
 }
 
 async function main() {
@@ -398,6 +668,8 @@ async function main() {
 
   const primaryModel = await readPrimaryModel();
   const attempts = [];
+  const queryPlan = buildQueryPlan(args.query);
+  const aiNewsMode = looksLikeAiNewsQuery(args.query);
 
   const native = resolveOpenAiNativeContext(primaryModel);
   const tavilyKey = process.env.TAVILY_API_KEY || '';
@@ -411,6 +683,8 @@ async function main() {
 
     console.log(JSON.stringify({
       query: args.query,
+      queryPlan,
+      aiNewsMode,
       fetchedAt: new Date().toISOString(),
       primaryModel,
       route: 'dry-run',
@@ -421,99 +695,82 @@ async function main() {
     return;
   }
 
-  if (native.eligible) {
-    try {
-      const results = await searchWithOpenAiNative({
-        query: args.query,
-        max: args.max,
-        modelId: native.modelId,
-        apiKey: native.apiKey,
-        timeoutMs: args.timeoutMs
-      });
+  const executedQueries = [];
+  let workingNative = { ...native };
+  let primaryRoute = 'none';
+  let merged = [];
 
-      attempts.push(attemptSummary('openai-native', 'success', `results=${results.length}`));
-      console.log(JSON.stringify({
-        query: args.query,
-        fetchedAt: new Date().toISOString(),
-        primaryModel,
-        route: 'openai-native',
-        count: results.length,
-        results,
-        attempts
-      }, null, 2));
-      return;
-    } catch (err) {
-      attempts.push(attemptSummary('openai-native', 'error', err?.message ?? String(err)));
+  for (const plannedQuery of queryPlan) {
+    executedQueries.push(plannedQuery);
+    const round = await runRouteChain({
+      query: plannedQuery,
+      args,
+      primaryModel,
+      native: workingNative,
+      tavilyKey,
+      braveKey,
+      attempts
+    });
+
+    if (round.disableNative) {
+      workingNative = { eligible: false, reason: 'openai_quota_exceeded' };
     }
-  } else {
-    attempts.push(attemptSummary('openai-native', 'skip', native.reason));
+
+    if (round.results.length === 0) {
+      continue;
+    }
+
+    if (primaryRoute === 'none') {
+      primaryRoute = round.route;
+    }
+
+    merged = mergeAndRankResults(merged, round.results, Math.max(args.max * 5, args.max));
+
+    if (!aiNewsMode) {
+      if (merged.length >= args.max) break;
+      continue;
+    }
+
+    const candidate = applyDomainDiversity(merged, args.max, 2);
+    if (candidate.length >= args.max && !needsAiNewsRefinement(candidate, args.max)) {
+      break;
+    }
   }
 
-  if (tavilyKey) {
-    try {
-      const results = await searchWithTavily({ query: args.query, max: args.max, timeoutMs: args.timeoutMs });
-      attempts.push(attemptSummary('tavily', 'success', `results=${results.length}`));
-      console.log(JSON.stringify({
-        query: args.query,
-        fetchedAt: new Date().toISOString(),
-        primaryModel,
-        route: 'tavily',
-        count: results.length,
-        results,
-        attempts
-      }, null, 2));
-      return;
-    } catch (err) {
-      attempts.push(attemptSummary('tavily', 'error', err?.message ?? String(err)));
-    }
-  } else {
-    attempts.push(attemptSummary('tavily', 'skip', 'tavily_api_key_missing'));
-  }
+  const rankedFinalPool = mergeAndRankResults([], merged, Math.max(args.max * 3, args.max));
+  const aiBiasedPool = aiNewsMode ? prioritizeAiRelevant(rankedFinalPool) : rankedFinalPool;
+  const finalResults = aiNewsMode
+    ? applyDomainDiversity(aiBiasedPool, args.max, 2)
+    : rankedFinalPool.slice(0, args.max);
+  const quality = evaluateQuality(finalResults);
 
-  try {
-    const results = await searchWithKeyless({ query: args.query, max: args.max, market: args.market, timeoutMs: args.timeoutMs });
-    attempts.push(attemptSummary('keyless', 'success', `results=${results.length}`));
+  if (finalResults.length > 0) {
     console.log(JSON.stringify({
       query: args.query,
+      queryPlan,
+      queriesExecuted: executedQueries,
+      aiNewsMode,
       fetchedAt: new Date().toISOString(),
       primaryModel,
-      route: 'keyless',
-      count: results.length,
-      results,
+      route: primaryRoute,
+      count: finalResults.length,
+      quality,
+      results: finalResults,
       attempts
     }, null, 2));
     return;
-  } catch (err) {
-    attempts.push(attemptSummary('keyless', 'error', err?.message ?? String(err)));
-  }
-
-  if (braveKey) {
-    try {
-      const results = await searchWithBrave({ query: args.query, max: args.max, timeoutMs: args.timeoutMs });
-      attempts.push(attemptSummary('brave', 'success', `results=${results.length}`));
-      console.log(JSON.stringify({
-        query: args.query,
-        fetchedAt: new Date().toISOString(),
-        primaryModel,
-        route: 'brave',
-        count: results.length,
-        results,
-        attempts
-      }, null, 2));
-      return;
-    } catch (err) {
-      attempts.push(attemptSummary('brave', 'error', err?.message ?? String(err)));
-    }
-  } else {
-    attempts.push(attemptSummary('brave', 'skip', 'brave_api_key_missing'));
   }
 
   console.log(JSON.stringify({
     query: args.query,
+    queryPlan,
+    queriesExecuted: executedQueries,
+    aiNewsMode,
     fetchedAt: new Date().toISOString(),
     primaryModel,
     route: 'none',
     count: 0,
+    quality,
     results: [],
     attempts
   }, null, 2));

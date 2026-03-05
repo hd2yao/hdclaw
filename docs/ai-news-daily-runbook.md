@@ -23,6 +23,7 @@ AI_NEWS_LOOKBACK_HOURS=24
 AI_NEWS_FALLBACK_HOURS=48
 AI_NEWS_TOP_N=10
 AI_NEWS_PICK_N=3
+AI_NEWS_TIMEOUT_SECONDS=900
 ```
 
 2. Gateway 正常运行：
@@ -50,6 +51,9 @@ make run-ai-news-daily-now
 
 - Obsidian 文件生成：
   - `${AI_NEWS_OBSIDIAN_DIR}/YYYY-MM-DD-ai-hotspots.md`
+- 调度执行保障：
+  - cron job 将固定为 `expect-final + 900s timeout + no-deliver`
+  - 避免只发送“任务摘要”而不执行完整产出
 - Cron 状态：
 
 ```bash

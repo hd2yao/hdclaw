@@ -58,6 +58,7 @@ set +a
 : "${AI_NEWS_FALLBACK_HOURS:=48}"
 : "${AI_NEWS_TOP_N:=10}"
 : "${AI_NEWS_PICK_N:=3}"
+: "${AI_NEWS_TIMEOUT_SECONDS:=900}"
 
 require_non_empty() {
   local key="$1"
@@ -72,6 +73,12 @@ require_non_empty "AI_NEWS_TELEGRAM_TARGET" "${AI_NEWS_TELEGRAM_TARGET:-}"
 require_non_empty "AI_NEWS_AGENT_ID" "$AI_NEWS_AGENT_ID"
 require_non_empty "AI_NEWS_CRON" "$AI_NEWS_CRON"
 require_non_empty "AI_NEWS_TZ" "$AI_NEWS_TZ"
+require_non_empty "AI_NEWS_TIMEOUT_SECONDS" "$AI_NEWS_TIMEOUT_SECONDS"
+
+if ! [[ "$AI_NEWS_TIMEOUT_SECONDS" =~ ^[0-9]+$ ]] || (( AI_NEWS_TIMEOUT_SECONDS < 30 )); then
+  echo "[setup-ai-news-daily] AI_NEWS_TIMEOUT_SECONDS must be integer >= 30" >&2
+  exit 1
+fi
 
 if [[ "${AI_NEWS_TELEGRAM_TARGET}" == "TODO_SET_CHAT_ID" ]]; then
   echo "[setup-ai-news-daily] AI_NEWS_TELEGRAM_TARGET is placeholder, set real chat id/username" >&2
@@ -102,6 +109,7 @@ if $DRY_RUN; then
   echo "  agent_id=$AI_NEWS_AGENT_ID"
   echo "  cron=$AI_NEWS_CRON"
   echo "  tz=$AI_NEWS_TZ"
+  echo "  timeout_seconds=$AI_NEWS_TIMEOUT_SECONDS"
   echo "  obsidian_dir=$AI_NEWS_OBSIDIAN_DIR"
   echo "  telegram_target=$AI_NEWS_TELEGRAM_TARGET"
   exit 0
@@ -114,6 +122,9 @@ if [[ -n "$existing_id" ]]; then
     --name "$JOB_NAME" \
     --agent "$AI_NEWS_AGENT_ID" \
     --session isolated \
+    --expect-final \
+    --timeout-seconds "$AI_NEWS_TIMEOUT_SECONDS" \
+    --no-deliver \
     --cron "$AI_NEWS_CRON" \
     --tz "$AI_NEWS_TZ" \
     --message "$RENDERED_MESSAGE" >/dev/null
@@ -124,6 +135,9 @@ else
     --name "$JOB_NAME" \
     --agent "$AI_NEWS_AGENT_ID" \
     --session isolated \
+    --expect-final \
+    --timeout-seconds "$AI_NEWS_TIMEOUT_SECONDS" \
+    --no-deliver \
     --cron "$AI_NEWS_CRON" \
     --tz "$AI_NEWS_TZ" \
     --message "$RENDERED_MESSAGE" \
