@@ -59,6 +59,14 @@ make docker-gateway-start
 make docker-gateway-status
 ```
 
+一键安装/配置（含工具权限、acpx、exec approvals、node host 启动）：
+
+```bash
+OPENCLAW_TELEGRAM_ALLOW_FROM=1871908422 make docker-fresh-bootstrap
+```
+
+完整步骤与踩坑见 [docs/openclaw-fresh-docker-oneclick.md](docs/openclaw-fresh-docker-oneclick.md)。
+
 常用容器命令：
 
 ```bash

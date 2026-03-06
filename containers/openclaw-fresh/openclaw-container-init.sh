@@ -4,6 +4,7 @@ set -euo pipefail
 OPENCLAW_HOME="${OPENCLAW_HOME:-$HOME/.openclaw}"
 OPENCLAW_CONFIG="${OPENCLAW_CONFIG_PATH:-$OPENCLAW_HOME/openclaw.json}"
 DASHBOARD_PORT="${OPENCLAW_DASHBOARD_PORT:-18790}"
+CHANNEL_PLUGINS_RAW="${OPENCLAW_DOCKER_CHANNEL_PLUGINS:-telegram,whatsapp}"
 
 if ! command -v openclaw >/dev/null 2>&1; then
   echo "[docker-init] missing required command: openclaw" >&2
@@ -46,6 +47,22 @@ else
     if ! openclaw config set gateway.controlUi.dangerouslyDisableDeviceAuth true --strict-json >/dev/null 2>&1; then
       echo "[docker-init] warning: failed to disable Control UI device auth"
     fi
+  fi
+  # Relax browser checks for localhost/port-mapped Control UI in single-user Docker setups.
+  if [[ "${OPENCLAW_DOCKER_ALLOW_INSECURE_CONTROL_UI_AUTH:-true}" == "true" ]]; then
+    if ! openclaw config set gateway.controlUi.allowInsecureAuth true --strict-json >/dev/null 2>&1; then
+      echo "[docker-init] warning: failed to set gateway.controlUi.allowInsecureAuth=true"
+    fi
+  fi
+  # Enable a minimal default set of channel plugins so Channel schemas render out-of-the-box.
+  if [[ "${OPENCLAW_DOCKER_ENABLE_CHANNEL_PLUGINS:-true}" == "true" ]]; then
+    CHANNEL_PLUGINS="${CHANNEL_PLUGINS_RAW//,/ }"
+    for plugin_id in $CHANNEL_PLUGINS; do
+      [[ -n "$plugin_id" ]] || continue
+      if ! openclaw plugins enable "$plugin_id" >/dev/null 2>&1; then
+        echo "[docker-init] warning: failed to enable plugin '$plugin_id'"
+      fi
+    done
   fi
 fi
 

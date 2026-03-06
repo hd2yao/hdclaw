@@ -19,6 +19,15 @@ RUN curl -fsSL --proto '=https' --tlsv1.2 https://openclaw.ai/install.sh \
 RUN mkdir -p /home/node/.openclaw /home/node/workspace \
   && chown -R node:node /home/node
 
+# Install sudo in a separate layer so the OpenClaw install layer can stay cached.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends sudo \
+  && rm -rf /var/lib/apt/lists/*
+
+# Allow the default runtime user to elevate without interactive password prompts.
+RUN printf "node ALL=(ALL) NOPASSWD:ALL\n" > /etc/sudoers.d/90-node-nopasswd \
+  && chmod 0440 /etc/sudoers.d/90-node-nopasswd
+
 COPY openclaw-container-init.sh /usr/local/bin/openclaw-container-init
 RUN chmod +x /usr/local/bin/openclaw-container-init
 
