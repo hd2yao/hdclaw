@@ -94,6 +94,20 @@ sudo -n whoami
 ls -la /home/node/.openclaw/workspace/obsidian_vault | head
 ```
 
+如果还要验 Telegram 群聊，补跑：
+
+```bash
+make docker-shell
+openclaw channels status --probe
+openclaw doctor
+```
+
+然后在目标群里发一条：
+
+```text
+@YourBot 你好
+```
+
 ## 7. 实践踩坑与修复清单
 
 1. `origin not allowed`
@@ -123,6 +137,39 @@ ls -la /home/node/.openclaw/workspace/obsidian_vault | head
 7. 重建容器后 sudo 丢失
    - 原因：只在运行中手工安装，未写入镜像
    - 修复：已持久化到 `containers/openclaw-fresh/Dockerfile`
+
+8. Telegram 群里 `@bot` 没反应，但私聊正常
+   - 现象：`openclaw channels status --probe` 显示 Telegram 正常，但群里 `@bot` 无回复
+   - 典型原因：
+     - Docker 实例的 `channels.telegram.groupPolicy=allowlist`，但没有配置 `groupAllowFrom` / `allowFrom`
+     - 误以为仓库里的 `make sync` 会同步到容器；实际上 `docker-fresh` 使用容器内独立的 `~/.openclaw/openclaw.json`
+   - 推荐修复（群消息默认允许进入，再由 bot 自己判断是否响应）：
+
+```bash
+make docker-shell
+openclaw config set channels.telegram.groupPolicy open
+```
+
+   - 如果你明确只想允许指定用户在群里触发，再加：
+
+```bash
+openclaw config set --strict-json channels.telegram.groupAllowFrom '["1871908422"]'
+```
+
+   - 修改后不要执行 `openclaw gateway restart`；容器里网关是前台模式。应在宿主机执行：
+
+```bash
+docker compose -f containers/openclaw-fresh/docker-compose.yml restart openclaw
+```
+
+   - 验证：
+
+```bash
+docker compose -f containers/openclaw-fresh/docker-compose.yml exec -T openclaw sh -lc 'openclaw channels status --probe'
+docker compose -f containers/openclaw-fresh/docker-compose.yml exec -T openclaw sh -lc 'openclaw doctor'
+```
+
+   - 说明：`OPENCLAW_TELEGRAM_ALLOW_FROM` 只影响 `tools.elevated.allowFrom.telegram`，不等于“开启 Telegram 群聊”
 
 ## 8. 回滚与重装
 

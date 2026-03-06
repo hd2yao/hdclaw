@@ -67,6 +67,11 @@ OPENCLAW_TELEGRAM_ALLOW_FROM=1871908422 make docker-fresh-bootstrap
 
 完整步骤与踩坑见 [docs/openclaw-fresh-docker-oneclick.md](docs/openclaw-fresh-docker-oneclick.md)。
 
+如果 Docker 里的 Telegram bot 要接群聊，注意两点：
+
+- Docker 实例不走本仓库的 `make sync`；Telegram 群策略要写到容器内 `~/.openclaw/openclaw.json`
+- 常见最小配置是把 `channels.telegram.groupPolicy` 设为 `open`；如果仍使用 `allowlist`，则必须补 `groupAllowFrom`
+
 常用容器命令：
 
 ```bash
